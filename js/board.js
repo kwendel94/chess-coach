@@ -90,7 +90,7 @@
       for (const s of this.marks) add(s, "mark");
       for (const s in this.hl) add(s, this.hl[s]);
       if (this.sel) add(this.sel, "sel");
-      for (const d of this.dests) add(d.to, d.captured ? "cap" : "dot");
+      if (Board.showDots !== false) for (const d of this.dests) add(d.to, d.captured ? "cap" : "mv");
       this.hls.innerHTML = h;
       this.drawArrows();
     }

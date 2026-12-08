@@ -28,11 +28,11 @@ const GR = { best: "★", excellent: "!", good: "✓", book: "B", inaccuracy: "?
 
 // ---------------- State & sync ----------------
 const KEY = "pcc.v1";
-const fresh = () => ({ v: 1, at: 0, srs: {}, lessons: {}, steps: {}, puz: { rating: 800, n: 0, ok: 0, streak: 0, best: 0, seen: [], fails: [] }, settings: { bot: 1, color: "w", coach: true, threats: false, evalbar: true, repBook: true, askCoach: true, sound: true }, days: {}, games: [] });
+const fresh = () => ({ v: 1, at: 0, srs: {}, lessons: {}, steps: {}, puz: { rating: 800, n: 0, ok: 0, streak: 0, best: 0, seen: [], fails: [] }, settings: { bot: 1, color: "w", coach: true, threats: false, evalbar: true, repBook: true, askCoach: true, sound: true, showMoves: true }, days: {}, games: [] });
 let S = fresh();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(fresh(), JSON.parse(raw)); } catch (e) {}
 S.settings = Object.assign(fresh().settings, S.settings); S.puz = Object.assign(fresh().puz, S.puz);
-const applyAsk = () => document.body.classList.toggle("noask", !S.settings.askCoach);
+const applyAsk = () => { document.body.classList.toggle("noask", !S.settings.askCoach); Board.showDots = S.settings.showMoves !== false; };
 applyAsk();
 let remote = null, pushT = null, syncNote = "Saved on this device";
 const save = () => {
@@ -235,7 +235,7 @@ function playSetup() {
     <select id="startSel"><option value="std">Standard position</option><optgroup label="After an opening line">${opts}</optgroup><optgroup label="Endgame practice (you play White)">${DRILLS.map(d => `<option value="drill:${d.id}">${esc(d.name)}</option>`).join("")}</optgroup></select>
     <h3>Coaching</h3>
     <div class="card" style="padding:4px 16px">
-      ${[["coach", "Move feedback", "Grade every move and explain mistakes"], ["threats", "Show threats", "Point out what the bot is threatening"], ["evalbar", "Evaluation bar", "Who is better, at a glance"], ["repBook", "Bot plays my repertoire", "The bot follows lines from your opening courses"], ["askCoach", "Ask coach buttons", "Claude explains positions on request. Each question uses a little of your Claude usage"]].map(([k, t, s]) => `<div class="toggle"><div><div style="font-weight:700">${t}</div><div class="small mute">${s}</div></div><button class="sw ${st[k] ? "on" : ""}" data-k="${k}" role="switch" aria-checked="${!!st[k]}" aria-label="${t}"></button></div>`).join("")}
+      ${[["coach", "Move feedback", "Grade every move and explain mistakes"], ["threats", "Show threats", "Point out what the bot is threatening"], ["evalbar", "Evaluation bar", "Who is better, at a glance"], ["repBook", "Bot plays my repertoire", "The bot follows lines from your opening courses"], ["showMoves", "Show legal moves", "Dots on every square the selected piece can reach"], ["askCoach", "Ask coach buttons", "Claude explains positions on request. Each question uses a little of your Claude usage"]].map(([k, t, s]) => `<div class="toggle"><div><div style="font-weight:700">${t}</div><div class="small mute">${s}</div></div><button class="sw ${st[k] ? "on" : ""}" data-k="${k}" role="switch" aria-checked="${!!st[k]}" aria-label="${t}"></button></div>`).join("")}
     </div>
     <button class="btn go wide" id="startBtn" style="margin-top:14px">Play</button>
     ${S.games.length ? `<h3>Recent games</h3>${S.games.slice(-5).reverse().map(g => `<div class="card small"><b>${esc(g.res)}</b> vs ${esc(g.bot)} · ${g.moves} moves${g.acc != null ? " · accuracy " + g.acc + "%" : ""}<div class="mute">${esc(g.date)}</div></div>`).join("")}` : ""}
@@ -463,6 +463,7 @@ function puzzleHome() {
     <div class="hero card"><div><div class="small mute">Your rating</div><div class="stat">${S.puz.rating}</div></div><div class="small mute">${S.puz.ok} solved of ${S.puz.n} tried · best streak ${S.puz.best}<br>Puzzles start with your opponent's move. Find the best reply.</div></div>
     <button class="btn go wide" id="pzRated">Rated puzzles</button>
     <div class="toggle" style="border:0"><div><div style="font-weight:700">Sound effects</div><div class="small mute">A chime for right moves, a buzz for wrong ones</div></div><button class="sw ${S.settings.sound ? "on" : ""}" id="pzSnd" role="switch" aria-checked="${!!S.settings.sound}" aria-label="Sound effects"></button></div>
+    <div class="toggle" style="border:0;padding-top:0"><div><div style="font-weight:700">Show legal moves</div><div class="small mute">Dots on every square the selected piece can reach</div></div><button class="sw ${S.settings.showMoves !== false ? "on" : ""}" id="pzDots" role="switch" aria-checked="${S.settings.showMoves !== false}" aria-label="Show legal moves"></button></div>
     <h3>Practise a tactic</h3>
     <div class="grid2">${THEME_MENU.map(t => `<button class="list-item" data-t="${t}" style="margin:0"><span class="grow"><div class="t">${esc(THEMES[t][0])}</div><div class="s">${esc(THEMES[t][1].split(".")[0])}</div></span></button>`).join("")}</div>
     <h3>From your openings</h3>
@@ -471,6 +472,7 @@ function puzzleHome() {
     <div class="foot">Puzzles from the Lichess open database (CC0), chosen from the most popular, well-tested puzzles between about 500 and 2300.</div>
   </div>`;
   $("#pzRated").onclick = () => { pzMode = { k: "rated" }; puzzlePlayer(); };
+  $("#pzDots").onclick = e => { S.settings.showMoves = S.settings.showMoves === false; e.currentTarget.classList.toggle("on", S.settings.showMoves); e.currentTarget.setAttribute("aria-checked", S.settings.showMoves); applyAsk(); save(); };
   $("#pzSnd").onclick = e => { S.settings.sound = !S.settings.sound; e.currentTarget.classList.toggle("on", S.settings.sound); e.currentTarget.setAttribute("aria-checked", S.settings.sound); save(); if (S.settings.sound) beep("ok"); };
   main.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { pzMode = { k: "theme", themes: [b.dataset.t], label: THEMES[b.dataset.t][0] }; puzzlePlayer(); });
   main.querySelectorAll("[data-o]").forEach(b => b.onclick = () => { pzMode = { k: "open", open: b.dataset.o, label: b.textContent }; puzzlePlayer(); });
@@ -597,8 +599,8 @@ function lessonPlayer(L, si, retry) {
   const board = boardShell({ board: { canMove: () => !!task && !solved && g.turn() === me, side: () => me, onMove: m => tryMove(m) } });
   board.setFlip(task ? me === "b" : false);
   const open = firstOpen(L);
-  $("#pTop").innerHTML = `<div class="dots" style="width:100%;margin:2px 0 0">${L.steps.map((_, i) => { const can = stepDone(L, i) || i <= Math.max(open, si); return `<button class="dot ${i === si ? "cur" : stepDone(L, i) ? "on" : ""}" data-i="${i}" aria-label="Question ${i + 1}${stepDone(L, i) ? ", done" : ""}" ${can ? "" : "disabled"}></button>`; }).join("")}</div>`;
-  $("#pTop").onclick = e => { const b = e.target.closest(".dot"); if (b && !b.disabled && +b.dataset.i !== si) lessonPlayer(L, +b.dataset.i); };
+  $("#pTop").innerHTML = `<div class="dots" style="width:100%;margin:2px 0 0">${L.steps.map((_, i) => { const can = stepDone(L, i) || i <= Math.max(open, si); return `<button class="pdot ${i === si ? "cur" : stepDone(L, i) ? "on" : ""}" data-i="${i}" aria-label="Question ${i + 1}${stepDone(L, i) ? ", done" : ""}" ${can ? "" : "disabled"}></button>`; }).join("")}</div>`;
+  $("#pTop").onclick = e => { const b = e.target.closest(".pdot"); if (b && !b.disabled && +b.dataset.i !== si) lessonPlayer(L, +b.dataset.i); };
   $("#pBot").innerHTML = task ? `<span class="pill">${review ? "Solved" : (me === "w" ? "White" : "Black") + " to move"}</span><span class="clk">Question ${si + 1} of ${L.steps.length}</span>` : `<span class="clk">Step ${si + 1} of ${L.steps.length}</span>`;
   const panel = $("#panel");
   panel.innerHTML = `<div class="coachcard"><div class="tx" id="lt"></div></div><div class="coachcard" id="fb" hidden></div>
@@ -627,7 +629,7 @@ function lessonPlayer(L, si, retry) {
     $("#rvRetry").onclick = () => lessonPlayer(L, si, true);
     return;
   }
-  function complete() { solved = true; markStep(L, si); $("#lNext").disabled = false; say("ok", "Correct!", task.ok); board.setArrows([]); $("#pTop .dot.cur") && $("#pTop .dot.cur").classList.add("on"); }
+  function complete() { solved = true; markStep(L, si); $("#lNext").disabled = false; say("ok", "Correct!", task.ok); board.setArrows([]); $("#pTop .pdot.cur") && $("#pTop .pdot.cur").classList.add("on"); }
   async function tryMove(m) {
     const t = new Chess(g.fen()); const mv = t.move(m); if (!mv) return;
     const k = ply / 2; const acc = task.accept[k] || [task.sol[ply]];
