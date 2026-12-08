@@ -1,0 +1,7 @@
+{
+  "name": "pocket-chess-coach",
+  "private": true,
+  "description": "Mobile chess trainer: coached play, opening repertoire with spaced repetition, lessons, puzzles.",
+  "scripts": { "build:lessons": "node tools/build-lessons.js" },
+  "devDependencies": { "chess.js": "0.10.3", "stockfish": "10.0.2" }
+}
