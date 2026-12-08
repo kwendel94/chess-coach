@@ -1,6 +1,6 @@
 // Offline cache. tools/stamp.js rewrites VERSION and FILES before each release;
 // a new VERSION makes phones download the update and switch to it.
-const VERSION = "f656f04fdf76";
+const VERSION = "34da0a112751";
 const FILES = ["./","index.html","manifest.webmanifest","stockfish.js","stockfish.wasm","js/app.js","js/board.js","js/coach.js","js/config.js","js/engine.js","js/pieces.js","data/lessons.js","data/openings.js","data/puzzles.json","data/themes.js","vendor/chess.js","vendor/supabase.js","icons/icon-180.png","icons/icon-192.png","icons/icon-512.png"];
 const CACHE = "pcc-" + VERSION;
 self.addEventListener("install", e => {

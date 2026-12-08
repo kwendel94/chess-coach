@@ -94,7 +94,7 @@ async function attachUser(user) { // web: a user just signed in (or was already)
       const ref = db.collection("data/users/" + id).doc("progress");
       remote = { get: async () => { const s = await ref.get(); return s.exists && s.data().state ? JSON.parse(s.data().state) : null; }, set: st => ref.set({ state: JSON.stringify(st), at: st.at }) };
       if (await pullMerge() !== false) syncNote = "Synced to your account";
-      applyAsk(); save(); push(); if (route === "home") render();
+      applyAsk(); save(); push(); if (route === "home" || route === "profile") render();
       return;
     }
     if (!sb) return;
@@ -115,7 +115,7 @@ document.addEventListener("visibilitychange", async () => {
 });
 function paintMe() {
   const b = $("#meBtn"); if (!b) return;
-  b.hidden = !PROFILES;
+  b.hidden = false;
   const nm = me ? (me.user_metadata && me.user_metadata.name) || me.email : "";
   b.textContent = me ? nm.trim().charAt(0).toUpperCase() : "";
   b.classList.toggle("in", !!me);
