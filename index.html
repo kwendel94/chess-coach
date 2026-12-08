@@ -152,7 +152,8 @@ body.noask .ask,body.noask .askout{display:none!important}
 .qs{counter-reset:q;padding:0;margin:0;list-style:none}
 .qs li{counter-increment:q;position:relative;padding-left:32px;margin-bottom:8px;font-size:15px}
 .qs li::before{content:counter(q);position:absolute;left:0;top:1px;width:22px;height:22px;border-radius:50%;background:var(--go);display:grid;place-items:center;font-weight:800;font-size:13px}
-.dots{display:flex;gap:5px;margin-bottom:10px}.dots i{flex:1;height:5px;border-radius:9px;background:#1f1e1c}.dots i.on{background:var(--go)}.dots i.cur{background:#cfcdca}
+.dots{display:flex;gap:5px;margin-bottom:10px}
+.dot{flex:1;height:24px;background:none;border:0;padding:0;position:relative;cursor:pointer}.dot::after{content:"";position:absolute;left:0;right:0;top:9px;height:6px;border-radius:9px;background:#1f1e1c}.dot.on::after{background:var(--go)}.dot.cur::after{background:#cfcdca}.dot.cur.on::after{background:#a6d97a}.dot:disabled{cursor:default}.dots i{flex:1;height:5px;border-radius:9px;background:#1f1e1c}.dots i.on{background:var(--go)}.dots i.cur{background:#cfcdca}
 .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:10px;scrollbar-width:none}
 .chips button{flex:none;border:0;background:var(--card);border-radius:99px;padding:8px 14px;font-weight:700;font-size:14px;color:var(--mute);min-height:38px}
 .chips button.on{background:var(--ink);color:#222}

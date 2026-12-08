@@ -28,7 +28,7 @@ const GR = { best: "★", excellent: "!", good: "✓", book: "B", inaccuracy: "?
 
 // ---------------- State & sync ----------------
 const KEY = "pcc.v1";
-const fresh = () => ({ v: 1, at: 0, srs: {}, lessons: {}, puz: { rating: 800, n: 0, ok: 0, streak: 0, best: 0, seen: [], fails: [] }, settings: { bot: 1, color: "w", coach: true, threats: false, evalbar: true, repBook: true, askCoach: true, sound: true }, days: {}, games: [] });
+const fresh = () => ({ v: 1, at: 0, srs: {}, lessons: {}, steps: {}, puz: { rating: 800, n: 0, ok: 0, streak: 0, best: 0, seen: [], fails: [] }, settings: { bot: 1, color: "w", coach: true, threats: false, evalbar: true, repBook: true, askCoach: true, sound: true }, days: {}, games: [] });
 let S = fresh();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(fresh(), JSON.parse(raw)); } catch (e) {}
 S.settings = Object.assign(fresh().settings, S.settings); S.puz = Object.assign(fresh().puz, S.puz);
@@ -50,6 +50,7 @@ function merge(a, b) { // a = local, b = remote
   const keys = o => Object.keys(o || {});
   for (const k of new Set([...keys(a.srs), ...keys(b.srs)])) { const x = (a.srs || {})[k], y = (b.srs || {})[k]; m.srs[k] = !x ? y : !y ? x : (x.ts >= y.ts ? x : y); }
   for (const k of new Set([...keys(a.lessons), ...keys(b.lessons)])) m.lessons[k] = (a.lessons || {})[k] || (b.lessons || {})[k];
+  for (const k of new Set([...keys(a.steps), ...keys(b.steps)])) m.steps[k] = [...new Set([...((a.steps || {})[k] || []), ...((b.steps || {})[k] || [])])].sort((x, y) => x - y);
   for (const k of new Set([...keys(a.days), ...keys(b.days)])) m.days[k] = Math.max((a.days || {})[k] || 0, (b.days || {})[k] || 0);
   const pa = a.puz || m.puz, pb = b.puz || m.puz; m.puz = Object.assign({}, pa.n >= pb.n ? pa : pb);
   m.puz.seen = [...new Set([...(pb.seen || []), ...(pa.seen || [])])].slice(-2500);
@@ -576,28 +577,57 @@ VIEWS.lessons = () => {
   const done = LESSONS.filter(l => S.lessons[l.id]).length;
   main.innerHTML = `<div class="wrap"><h2>Learn how strong players think</h2>
     <div class="card"><div class="row" style="margin-bottom:6px"><b class="grow">${done} of ${LESSONS.length} complete</b></div><div class="bar"><i style="width:${done / LESSONS.length * 100}%"></i></div></div>
-    ${groups.map(gr => `<h3>${esc(gr)}</h3>` + LESSONS.filter(l => l.group === gr).map(l => `<button class="list-item" data-l="${l.id}"><span class="gr ${S.lessons[l.id] ? "g-ok" : ""}" style="${S.lessons[l.id] ? "" : "background:var(--card2)"}">${S.lessons[l.id] ? "✓" : LESSONS.indexOf(l) + 1}</span><span class="grow"><div class="t">${esc(l.title)}</div><div class="s">${esc(l.blurb)}</div></span><span class="chev">›</span></button>`).join("")).join("")}
+    ${groups.map(gr => `<h3>${esc(gr)}</h3>` + LESSONS.filter(l => l.group === gr).map(l => `<button class="list-item" data-l="${l.id}"><span class="gr ${S.lessons[l.id] ? "g-ok" : ""}" style="${S.lessons[l.id] ? "" : "background:var(--card2)"}">${S.lessons[l.id] ? "✓" : LESSONS.indexOf(l) + 1}</span><span class="grow"><div class="t">${esc(l.title)}</div><div class="s">${esc(l.blurb)}${!S.lessons[l.id] && stepsOf(l.id).length ? ` · ${stepsOf(l.id).length} of ${l.steps.length} done` : ""}</div></span><span class="chev">›</span></button>`).join("")).join("")}
   </div>`;
   main.querySelectorAll("[data-l]").forEach(b => b.onclick = () => lessonPlayer(LESSONS.find(l => l.id === b.dataset.l)));
 };
-function lessonPlayer(L, si = 0) {
+const stepsOf = id => (S.steps && S.steps[id]) || [];
+const stepDone = (L, i) => !!S.lessons[L.id] || stepsOf(L.id).includes(i);
+function markStep(L, i) { S.steps = S.steps || {}; const a = stepsOf(L.id); if (!a.includes(i)) { S.steps[L.id] = [...a, i].sort((x, y) => x - y); active(); save(); } }
+const firstOpen = L => { for (let i = 0; i < L.steps.length; i++) if (!stepDone(L, i)) return i; return 0; };
+// si omitted = resume at the first unfinished question. retry = redo a finished question.
+function lessonPlayer(L, si, retry) {
+  if (si == null) si = firstOpen(L);
   setTitle(L.title, true); stack = [() => VIEWS.lessons()];
   const st = L.steps[si]; const g = new Chess(st.fen); const task = st.task;
-  let ply = 0, solved = !task, alive = true; cleanup = () => { alive = false; };
+  const review = !!task && stepDone(L, si) && !retry;
+  let ply = 0, solved = !task || review, alive = true; cleanup = () => { alive = false; };
   const me = g.turn();
+  if (!task) markStep(L, si);
   const board = boardShell({ board: { canMove: () => !!task && !solved && g.turn() === me, side: () => me, onMove: m => tryMove(m) } });
   board.setFlip(task ? me === "b" : false);
-  $("#pTop").innerHTML = `<div class="dots" style="width:100%;margin:6px 0 0">${L.steps.map((_, i) => `<i class="${i < si ? "on" : i === si ? "cur" : ""}"></i>`).join("")}</div>`;
-  $("#pBot").innerHTML = task ? `<span class="pill">${me === "w" ? "White" : "Black"} to move</span>` : "";
+  const open = firstOpen(L);
+  $("#pTop").innerHTML = `<div class="dots" style="width:100%;margin:2px 0 0">${L.steps.map((_, i) => { const can = stepDone(L, i) || i <= Math.max(open, si); return `<button class="dot ${i === si ? "cur" : stepDone(L, i) ? "on" : ""}" data-i="${i}" aria-label="Question ${i + 1}${stepDone(L, i) ? ", done" : ""}" ${can ? "" : "disabled"}></button>`; }).join("")}</div>`;
+  $("#pTop").onclick = e => { const b = e.target.closest(".dot"); if (b && !b.disabled && +b.dataset.i !== si) lessonPlayer(L, +b.dataset.i); };
+  $("#pBot").innerHTML = task ? `<span class="pill">${review ? "Solved" : (me === "w" ? "White" : "Black") + " to move"}</span><span class="clk">Question ${si + 1} of ${L.steps.length}</span>` : `<span class="clk">Step ${si + 1} of ${L.steps.length}</span>`;
   const panel = $("#panel");
   panel.innerHTML = `<div class="coachcard"><div class="tx" id="lt"></div></div><div class="coachcard" id="fb" hidden></div>
-    <div class="row" style="margin-bottom:10px"><button class="btn" id="lPrev" ${si === 0 ? "disabled" : ""}>${ICON.prev}</button>${task ? `<button class="btn" id="lHint">${ICON.hint}Hint</button><button class="btn" id="lShow">${ICON.eye}Show</button>` : ""}<button class="btn go grow" id="lNext" ${solved ? "" : "disabled"}>${si === L.steps.length - 1 ? "Finish" : "Next"}</button></div>`;
+    ${review ? `<div class="row" style="margin-bottom:10px"><button class="btn" id="rvBack" aria-label="Previous move">${ICON.prev}</button><span class="grow small mute" id="rvPos" style="text-align:center"></span><button class="btn" id="rvFwd" aria-label="Next move">${ICON.next}</button><button class="btn" id="rvRetry">${ICON.redo}Try again</button></div>` : ""}
+    <div class="row" style="margin-bottom:10px"><button class="btn" id="lPrev" ${si === 0 ? "disabled" : ""} aria-label="Previous question">${ICON.prev}</button>${task && !review ? `<button class="btn" id="lHint">${ICON.hint}Hint</button><button class="btn" id="lShow">${ICON.eye}Show</button>` : ""}<button class="btn go grow" id="lNext" ${solved ? "" : "disabled"}>${si === L.steps.length - 1 ? "Finish" : "Next"}</button></div>`;
   $("#lt").textContent = st.text;
   const fb = $("#fb");
   const say = (cls, t, x) => { fb.hidden = false; fb.className = "coachcard" + (cls === "ok" || cls === "no" ? " " + cls : ""); fb.innerHTML = `<div class="hd"><span class="gr g-${cls}">${cls === "ok" ? "✓" : cls === "no" ? "✕" : "i"}</span><span>${esc(t)}</span></div><div class="tx">${esc(x || "")}</div>`; };
   board.render(g, null, true); board.setLast(null); board.setArrows(st.arrows || []); board.setMarks(st.marks || []);
-  const lm = g.history({ verbose: true }); // empty (fen-based)
-  function complete() { solved = true; $("#lNext").disabled = false; say("ok", "Correct!", task.ok); board.setArrows([]); }
+  $("#lNext").onclick = () => { if (si < L.steps.length - 1) lessonPlayer(L, si + 1); else lessonDone(L); };
+  $("#lPrev").onclick = () => si > 0 && lessonPlayer(L, si - 1);
+  if (review) { // already solved: show the answer, let them step through it
+    const t = new Chess(st.fen); const frames = [{ fen: t.fen(), mv: null }];
+    for (const s of task.sol) { const m = t.move(s); if (!m) break; frames.push({ fen: t.fen(), mv: m }); }
+    let fi = frames.length - 1;
+    const showF = () => {
+      const f = frames[fi]; board.render(new Chess(f.fen), null, true); board.setLast(f.mv ? [f.mv.from, f.mv.to] : null);
+      board.setArrows(fi === 0 ? st.arrows || [] : []); board.setMarks(fi === 0 ? st.marks || [] : []); board.setHL({});
+      board.badge(fi === frames.length - 1 && f.mv ? f.mv.to : null, "ok");
+      $("#rvPos").textContent = fi === 0 ? "Start position" : `Move ${fi} of ${frames.length - 1}: ${f.mv.san}`;
+      $("#rvBack").disabled = fi === 0; $("#rvFwd").disabled = fi === frames.length - 1;
+    };
+    say("ok", "Solved", task.ok); showF();
+    $("#rvBack").onclick = () => { if (fi > 0) { fi--; showF(); } };
+    $("#rvFwd").onclick = () => { if (fi < frames.length - 1) { fi++; showF(); } };
+    $("#rvRetry").onclick = () => lessonPlayer(L, si, true);
+    return;
+  }
+  function complete() { solved = true; markStep(L, si); $("#lNext").disabled = false; say("ok", "Correct!", task.ok); board.setArrows([]); $("#pTop .dot.cur") && $("#pTop .dot.cur").classList.add("on"); }
   async function tryMove(m) {
     const t = new Chess(g.fen()); const mv = t.move(m); if (!mv) return;
     const k = ply / 2; const acc = task.accept[k] || [task.sol[ply]];
@@ -616,15 +646,12 @@ function lessonPlayer(L, si = 0) {
       await sleep(1000); if (!alive) return; g.undo(); board.render(g, null, true); board.setHL({}); board.badge(null);
     }
   }
-  $("#lNext").onclick = () => { if (si < L.steps.length - 1) lessonPlayer(L, si + 1); else lessonDone(L); };
-  $("#lPrev").onclick = () => si > 0 && lessonPlayer(L, si - 1);
-  if (task) {
-    $("#lHint").onclick = () => { say("info", "Hint", task.hint || ""); const s = task.sol[ply]; const mv = new Chess(g.fen()).move(s); if (mv) board.setHL({ [mv.from]: "hint" }); };
-    $("#lShow").onclick = async () => { if (solved) return; const mv = new Chess(g.fen()).move(task.sol[ply]); if (mv) board.setArrows([[mv.from, mv.to, "g"]]); say("info", "The move is " + task.sol[ply], "Play it on the board to continue."); };
-  }
+  if (!task) return;
+  $("#lHint").onclick = () => { say("info", "Hint", task.hint || ""); const s = task.sol[ply]; const mv = new Chess(g.fen()).move(s); if (mv) board.setHL({ [mv.from]: "hint" }); };
+  $("#lShow").onclick = async () => { if (solved) return; const mv = new Chess(g.fen()).move(task.sol[ply]); if (mv) board.setArrows([[mv.from, mv.to, "g"]]); say("info", "The move is " + task.sol[ply], "Play it on the board to continue."); };
 }
 function lessonDone(L) {
-  S.lessons[L.id] = Date.now(); active(); save();
+  S.lessons[L.id] = Date.now(); S.steps = S.steps || {}; S.steps[L.id] = L.steps.map((_, i) => i); active(); save();
   const next = LESSONS[LESSONS.indexOf(L) + 1];
   setTitle(L.title, true); stack = [() => VIEWS.lessons()];
   main.innerHTML = `<div class="wrap"><div class="banner"><div class="big">Lesson complete</div><p class="mute">${esc(L.title)}</p></div>
