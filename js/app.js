@@ -32,7 +32,7 @@ const fresh = () => ({ v: 1, at: 0, srs: {}, lessons: {}, steps: {}, puz: { rati
 let S = fresh();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(fresh(), JSON.parse(raw)); } catch (e) {}
 S.settings = Object.assign(fresh().settings, S.settings); S.puz = Object.assign(fresh().puz, S.puz);
-const applyAsk = () => { document.body.classList.toggle("noask", !S.settings.askCoach); Board.showDots = S.settings.showMoves !== false; };
+const applyAsk = () => { document.body.classList.toggle("noask", !S.settings.askCoach || !(window.claude && window.claude.use)); Board.showDots = S.settings.showMoves !== false; };
 applyAsk();
 let remote = null, pushT = null, syncNote = "Saved on this device";
 const save = () => {
@@ -41,12 +41,8 @@ const save = () => {
   if (remote) { clearTimeout(pushT); pushT = setTimeout(push, 2500); }
 };
 const active = () => { S.days[today()] = (S.days[today()] || 0) + 1; };
-async function push() {
-  if (!remote) return;
-  try { await remote.set({ state: JSON.stringify(S), at: S.at }); syncNote = "Synced to your account"; } catch (e) { syncNote = "Sync paused (saved on this device)"; }
-}
 function merge(a, b) { // a = local, b = remote
-  const m = fresh(); m.settings = a.settings || b.settings;
+  const m = fresh(); m.settings = a.settings || b.settings; m.owner = a.owner; m.pulledAt = a.pulledAt;
   const keys = o => Object.keys(o || {});
   for (const k of new Set([...keys(a.srs), ...keys(b.srs)])) { const x = (a.srs || {})[k], y = (b.srs || {})[k]; m.srs[k] = !x ? y : !y ? x : (x.ts >= y.ts ? x : y); }
   for (const k of new Set([...keys(a.lessons), ...keys(b.lessons)])) m.lessons[k] = (a.lessons || {})[k] || (b.lessons || {})[k];
@@ -58,20 +54,83 @@ function merge(a, b) { // a = local, b = remote
   m.games = (a.games || []).length >= (b.games || []).length ? a.games : b.games;
   return m;
 }
+// ---------------- Profiles & sync ----------------
+// In Claude: Claude's per-user storage. On the web: Supabase accounts (js/config.js).
+const IN_CLAUDE = !!(window.claude && window.claude.use);
+const CFG = window.PCC_CONFIG || {};
+const sb = !IN_CLAUDE && CFG.supabaseUrl && CFG.supabaseKey && window.supabase
+  ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "implicit" } }) : null;
+let me = null, authMsg = null, recovering = false;
+const PROFILES = IN_CLAUDE || !!sb;
+async function push() {
+  if (!remote) return;
+  try { await remote.set(S); syncNote = IN_CLAUDE ? "Synced to your account" : "Saved to your profile"; } catch (e) { syncNote = "Sync paused (saved on this device)"; }
+}
+function resetLocal() { S = fresh(); try { localStorage.removeItem(KEY); localStorage.removeItem("pcc.game"); } catch (e) {} G = null; applyAsk(); }
+async function pullMerge() { // fetch the cloud copy and merge it in
+  if (!remote) return;
+  const r = await Promise.race([remote.get(), sleep(10000).then(() => "timeout")]);
+  if (r === "timeout") { syncNote = "Sync timed out (saved on this device)"; return false; }
+  if (r && r.at > (S.pulledAt || 0) - 1) { S = merge(S, r); }
+  S.pulledAt = Date.now(); return true;
+}
+async function attachUser(user) { // web: a user just signed in (or was already)
+  me = user;
+  if (S.owner && S.owner !== user.id) resetLocal(); // another profile's data on this device
+  S.owner = user.id;
+  remote = {
+    get: async () => { const { data, error } = await sb.from("progress").select("state").eq("user_id", user.id).maybeSingle(); if (error) throw error; return data && data.state; },
+    set: async st => { const { error } = await sb.from("progress").upsert({ user_id: user.id, state: st, updated_at: new Date().toISOString() }); if (error) throw error; }
+  };
+  try { await pullMerge(); syncNote = "Saved to your profile"; } catch (e) { syncNote = "Sync paused (saved on this device)"; }
+  applyAsk(); save(); push(); paintMe(); if (route === "home" || route === "profile") render();
+}
 (async function initSync() {
   try {
-    if (!window.claude || !window.claude.use) return;
-    const db = await window.claude.use("db"); const user = await window.claude.use("user");
-    if (!db || !user) return;
-    const id = await user.id(); if (!id) return;
-    const ref = db.collection("data/users/" + id).doc("progress");
-    const snap = await Promise.race([ref.get(), sleep(10000).then(() => null)]);
-    if (!snap) { syncNote = "Sync timed out (saved on this device)"; return; }
-    if (snap.exists && snap.data().state) { try { S = merge(S, JSON.parse(snap.data().state)); } catch (e) {} }
-    remote = ref; syncNote = "Synced to your account"; applyAsk(); save(); push();
-    if (route === "home") render();
+    if (IN_CLAUDE) {
+      const db = await window.claude.use("db"); const user = await window.claude.use("user");
+      if (!db || !user) return;
+      const id = await user.id(); if (!id) return;
+      const ref = db.collection("data/users/" + id).doc("progress");
+      remote = { get: async () => { const s = await ref.get(); return s.exists && s.data().state ? JSON.parse(s.data().state) : null; }, set: st => ref.set({ state: JSON.stringify(st), at: st.at }) };
+      if (await pullMerge() !== false) syncNote = "Synced to your account";
+      applyAsk(); save(); push(); if (route === "home") render();
+      return;
+    }
+    if (!sb) return;
+    sb.auth.onAuthStateChange((ev, session) => {
+      if (ev === "PASSWORD_RECOVERY") { recovering = true; go("profile"); }
+      if (ev === "SIGNED_OUT") { me = null; remote = null; paintMe(); }
+      if (session && session.user && (!me || me.id !== session.user.id)) setTimeout(() => attachUser(session.user), 0);
+    });
+    const h = location.hash;
+    if (/error_description=/.test(h)) { const p = new URLSearchParams(h.slice(1)); authMsg = (p.get("error_description") || "That link didn't work").replace(/\+/g, " ") + ". Try again from the Profile screen."; history.replaceState(null, "", location.pathname + "#profile"); render(); }
+    else if (/type=signup|type=email/.test(h)) authMsg = "Email confirmed. You're signed in.";
   } catch (e) { syncNote = "Saved on this device"; }
 })();
+// Pull changes from other devices when the app comes back to the front.
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden || !remote || IN_CLAUDE) return;
+  try { const before = S.at; await pullMerge(); if (S.at !== before) { save(); if (route === "home") render(); } } catch (e) {}
+});
+function paintMe() {
+  const b = $("#meBtn"); if (!b) return;
+  b.hidden = !PROFILES;
+  const nm = me ? (me.user_metadata && me.user_metadata.name) || me.email : "";
+  b.textContent = me ? nm.trim().charAt(0).toUpperCase() : "";
+  b.classList.toggle("in", !!me);
+  if (!me) b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>';
+  b.setAttribute("aria-label", me ? "Profile: " + nm : "Profile and sign in");
+}
+// Progress code: a compact copy of your progress you can paste into another copy of the app.
+const exportCode = () => "PCC1." + btoa(unescape(encodeURIComponent(JSON.stringify(Object.assign({}, S, { owner: undefined, settings: S.settings })))));
+function importCode(code) {
+  const c = String(code || "").trim().replace(/\s+/g, "");
+  if (!c.startsWith("PCC1.")) throw new Error("That doesn't look like a progress code.");
+  const st = JSON.parse(decodeURIComponent(escape(atob(c.slice(5)))));
+  if (!st || typeof st !== "object" || !st.puz) throw new Error("That code is damaged. Copy it again.");
+  S = merge(S, st); S.settings = Object.assign(fresh().settings, st.settings || {}); applyAsk(); active(); save();
+}
 
 // ---------------- Feedback sounds (Web Audio, no files) ----------------
 let actx = null;
@@ -110,12 +169,13 @@ function setTitle(t, back) { titleEl.textContent = t; backBtn.hidden = !back; }
 backBtn.onclick = () => { const f = stack.pop(); if (f) f(); else render(); };
 function go(r) { if (location.hash !== "#" + r) location.hash = r; else render(); }
 window.addEventListener("hashchange", () => { stack = []; render(); });
+$("#meBtn").onclick = () => go("profile");
 function render() {
   if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
   E.cancel("bot"); E.cancel("pre"); E.cancel("post"); E.cancel("threat");
-  route = (location.hash || "#home").slice(1);
+  route = (location.hash || "#home").slice(1); if (/access_token=|error_description=/.test(route)) route = "profile";
   if (!VIEWS[route]) route = "home";
-  document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.t === route));
+  document.querySelectorAll("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.t === route)); paintMe();
   main.scrollTop = 0;
   VIEWS[route]();
 }
@@ -190,6 +250,7 @@ VIEWS.home = () => {
   let streak = 0; for (let i = 0; ; i++) { const d = new Date(Date.now() - i * DAY); const k = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); if ((S.days[k] || 0) > 0) streak++; else if (i > 0) break; if (i > 400) break; }
   main.innerHTML = `<div class="wrap">
     <h2>Today's training</h2>
+    ${sb && !me ? `<button class="list-item" id="hMe"><span class="badge" style="background:var(--go);color:#fff">+</span><span class="grow"><div class="t">Create your profile</div><div class="s">Save your progress and pick up on any device</div></span><span class="chev">›</span></button>` : ""}
     <div class="card"><div class="row"><div class="grow"><div class="t" style="font-weight:800">Opening review</div><div class="small mute">${due ? due + " line" + (due > 1 ? "s" : "") + " due. Keep them fresh." : learned ? "All caught up. Learn a new line?" : "Start your repertoire: Italian Game and Caro-Kann."}</div></div>${due ? `<span class="badge due">${due}</span>` : ""}</div>
       <button class="btn ${due ? "go" : ""} wide" style="margin-top:10px" id="hReview">${due ? "Review now" : "Open repertoire"}</button></div>
     <div class="grid2">
@@ -203,6 +264,7 @@ VIEWS.home = () => {
     <div class="card"><ol class="qs"><li><b>What did their move do?</b> Is something attacked? Is there a threat?</li><li><b>Checks, captures, threats.</b> Look at forcing moves first, for both sides.</li><li><b>Blunder check.</b> After my move, what is their best reply?</li></ol></div>
     <div class="foot">${esc(syncNote)}. Engine: Stockfish 10 (GPL). Pieces: Cburnett, CC BY-SA 3.0. Puzzles: <a href="https://database.lichess.org/#puzzles">Lichess puzzle database</a>, CC0.</div>
   </div>`;
+  if ($("#hMe")) $("#hMe").onclick = () => go("profile");
   $("#hReview").onclick = () => due ? reviewQueue() : go("openings");
   $("#hPuz").onclick = () => go("puzzles");
   $("#hPlay").onclick = () => go("play");
@@ -235,7 +297,7 @@ function playSetup() {
     <select id="startSel"><option value="std">Standard position</option><optgroup label="After an opening line">${opts}</optgroup><optgroup label="Endgame practice (you play White)">${DRILLS.map(d => `<option value="drill:${d.id}">${esc(d.name)}</option>`).join("")}</optgroup></select>
     <h3>Coaching</h3>
     <div class="card" style="padding:4px 16px">
-      ${[["coach", "Move feedback", "Grade every move and explain mistakes"], ["threats", "Show threats", "Point out what the bot is threatening"], ["evalbar", "Evaluation bar", "Who is better, at a glance"], ["repBook", "Bot plays my repertoire", "The bot follows lines from your opening courses"], ["showMoves", "Show legal moves", "Dots on every square the selected piece can reach"], ["askCoach", "Ask coach buttons", "Claude explains positions on request. Each question uses a little of your Claude usage"]].map(([k, t, s]) => `<div class="toggle"><div><div style="font-weight:700">${t}</div><div class="small mute">${s}</div></div><button class="sw ${st[k] ? "on" : ""}" data-k="${k}" role="switch" aria-checked="${!!st[k]}" aria-label="${t}"></button></div>`).join("")}
+      ${[["coach", "Move feedback", "Grade every move and explain mistakes"], ["threats", "Show threats", "Point out what the bot is threatening"], ["evalbar", "Evaluation bar", "Who is better, at a glance"], ["repBook", "Bot plays my repertoire", "The bot follows lines from your opening courses"], ["showMoves", "Show legal moves", "Dots on every square the selected piece can reach"], ["askCoach", "Ask coach buttons", "Claude explains positions on request. Each question uses a little of your Claude usage"]].filter(([k]) => k !== "askCoach" || IN_CLAUDE).map(([k, t, s]) => `<div class="toggle"><div><div style="font-weight:700">${t}</div><div class="small mute">${s}</div></div><button class="sw ${st[k] ? "on" : ""}" data-k="${k}" role="switch" aria-checked="${!!st[k]}" aria-label="${t}"></button></div>`).join("")}
     </div>
     <button class="btn go wide" id="startBtn" style="margin-top:14px">Play</button>
     ${S.games.length ? `<h3>Recent games</h3>${S.games.slice(-5).reverse().map(g => `<div class="card small"><b>${esc(g.res)}</b> vs ${esc(g.bot)} · ${g.moves} moves${g.acc != null ? " · accuracy " + g.acc + "%" : ""}<div class="mute">${esc(g.date)}</div></div>`).join("")}` : ""}
@@ -780,6 +842,94 @@ function linePlayer(x, mode, back, queue) {
     ask($("#askOut"), `Opening: ${x.c.name}, line "${x.l.name}". The student plays ${me === "w" ? "White" : "Black"}. Moves so far: ${sans}. The latest move ${x.l.moves[i][0]} has this short note: "${x.l.moves[i][1]}". Go deeper: explain the purpose of ${x.l.moves[i][0]}, what would go wrong with an obvious alternative, and the typical plans for the student in this opening.`);
   };
   prompt();
+}
+
+// ================= PROFILE =================
+VIEWS.profile = () => {
+  setTitle("Profile", true); stack = [() => go("home")];
+  const note = authMsg ? `<div class="coachcard ${/confirmed|signed in|updated/i.test(authMsg) ? "ok" : ""}"><div class="tx">${esc(authMsg)}</div></div>` : ""; authMsg = null;
+  const codeTools = `<h3>Progress code</h3>
+    <div class="card"><p class="small mute">Moves your progress between copies of the app, for example from the Claude version into this one. Importing adds to what you have; nothing is lost.</p>
+      <div class="row" style="gap:8px"><button class="btn grow" id="cpCode">Copy my code</button><button class="btn grow" id="inCode">Paste a code</button></div>
+      <div id="codeBox" hidden style="margin-top:10px"><textarea id="codeTx" rows="4" class="inp" placeholder="Paste your progress code here" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea><button class="btn go wide" style="margin-top:8px" id="codeGo">Import progress</button></div></div>`;
+  if (IN_CLAUDE || !sb) {
+    main.innerHTML = `<div class="wrap"><h2>Your progress</h2>${note}<div class="card"><div class="small mute">${esc(syncNote)}.</div></div>${codeTools}</div>`;
+    wireCode(); return;
+  }
+  if (recovering) {
+    main.innerHTML = `<div class="wrap"><h2>Set a new password</h2><form class="card" id="rcF"><label class="lbl">New password<input class="inp" type="password" id="rcP" autocomplete="new-password" minlength="6" required></label><button class="btn go wide" style="margin-top:12px">Save password</button><div class="small" id="rcE" style="color:var(--blun);margin-top:8px"></div></form></div>`;
+    $("#rcF").onsubmit = async e => { e.preventDefault(); const { error } = await sb.auth.updateUser({ password: $("#rcP").value }); if (error) { $("#rcE").textContent = error.message; return; } recovering = false; authMsg = "Password updated. You're signed in."; render(); };
+    return;
+  }
+  if (me) {
+    const nm = (me.user_metadata && me.user_metadata.name) || "";
+    main.innerHTML = `<div class="wrap"><h2>${esc(nm || "Your profile")}</h2>${note}
+      <div class="card"><div class="row"><span class="avatar">${esc((nm || me.email).charAt(0).toUpperCase())}</span><div class="grow"><div style="font-weight:800">${esc(nm || "No name yet")}</div><div class="small mute">${esc(me.email)}</div></div></div>
+        <div class="small mute" style="margin-top:10px">${esc(syncNote)}. Puzzle rating ${S.puz.rating}, ${Object.keys(S.lessons).length} of ${LESSONS.length} lessons, ${Object.keys(S.srs).length} opening lines learned.</div></div>
+      <form class="card" id="nmF"><label class="lbl">Display name<input class="inp" id="nmI" value="${esc(nm)}" maxlength="40" autocomplete="nickname"></label><button class="btn wide" style="margin-top:10px">Save name</button></form>
+      ${codeTools}
+      <button class="btn wide" style="margin-top:18px" id="outB">Sign out</button>
+      <p class="small mute" style="margin-top:8px">Signing out clears this device. Your progress stays safe in your profile.</p></div>`;
+    $("#nmF").onsubmit = async e => { e.preventDefault(); const { data, error } = await sb.auth.updateUser({ data: { name: $("#nmI").value.trim() } }); if (error) return toast(error.message); me = data.user; paintMe(); toast("Name saved"); render(); };
+    $("#outB").onclick = async () => { clearTimeout(pushT); await push(); await sb.auth.signOut(); me = null; remote = null; resetLocal(); syncNote = "Saved on this device"; paintMe(); toast("Signed out"); go("home"); };
+    wireCode(); return;
+  }
+  let mode = "up";
+  const draw = () => {
+    main.innerHTML = `<div class="wrap"><h2>${mode === "up" ? "Create your profile" : mode === "in" ? "Welcome back" : "Reset password"}</h2>${note}
+      <p class="mute">${mode === "up" ? "Your puzzles, lessons and openings save to your profile, so you can pick up on any device." : mode === "in" ? "Sign in to load your progress." : "We'll email you a link to set a new password."}</p>
+      <div class="seg" style="margin-bottom:12px"><button data-m="up" class="${mode === "up" ? "on" : ""}">Create profile</button><button data-m="in" class="${mode !== "up" ? "on" : ""}">Sign in</button></div>
+      <form class="card" id="auF">
+        ${mode === "up" ? `<label class="lbl">Name<input class="inp" id="auN" autocomplete="nickname" maxlength="40" required></label>` : ""}
+        <label class="lbl">Email<input class="inp" type="email" id="auE" autocomplete="email" autocapitalize="off" required></label>
+        ${mode !== "fp" ? `<label class="lbl">Password<input class="inp" type="password" id="auP" autocomplete="${mode === "up" ? "new-password" : "current-password"}" minlength="6" required></label>` : ""}
+        <button class="btn go wide" style="margin-top:12px" id="auB">${mode === "up" ? "Create profile" : mode === "in" ? "Sign in" : "Send reset link"}</button>
+        <div class="small" id="auX" style="margin-top:8px"></div>
+      </form>
+      ${mode === "in" ? `<button class="linkbtn" id="fpB">Forgot password?</button>` : ""}
+      ${Object.keys(S.lessons).length || S.puz.n || Object.keys(S.srs).length ? `<p class="small mute" style="margin-top:14px">The progress already on this device will be added to your profile.</p>` : ""}
+    </div>`;
+    main.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { mode = b.dataset.m; draw(); });
+    if ($("#fpB")) $("#fpB").onclick = () => { mode = "fp"; draw(); };
+    const msg = (t, ok) => { const x = $("#auX"); x.textContent = t; x.style.color = ok ? "var(--go)" : "var(--blun)"; };
+    $("#auF").onsubmit = async e => {
+      e.preventDefault(); const btn = $("#auB"); btn.disabled = true; msg("");
+      const email = $("#auE").value.trim(), back = location.origin + location.pathname;
+      try {
+        if (mode === "up") {
+          const { data, error } = await sb.auth.signUp({ email, password: $("#auP").value, options: { data: { name: $("#auN").value.trim() }, emailRedirectTo: back } });
+          if (error) throw error;
+          if (!data.session) msg("Almost done: check your email and tap the confirm link, then sign in here.", true);
+        } else if (mode === "in") {
+          const { error } = await sb.auth.signInWithPassword({ email, password: $("#auP").value });
+          if (error) throw error;
+        } else {
+          const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: back });
+          if (error) throw error; msg("Check your email for the reset link.", true);
+        }
+      } catch (err) { msg(/fetch|network/i.test(err.message) ? "Can't reach the server. Check your connection." : err.message); }
+      btn.disabled = false;
+    };
+  };
+  draw();
+};
+function wireCode() {
+  $("#cpCode").onclick = async () => { const c = exportCode(); try { await navigator.clipboard.writeText(c); toast("Progress code copied"); } catch (e) { $("#codeBox").hidden = false; $("#codeTx").value = c; $("#codeTx").select(); toast("Select all and copy"); } };
+  $("#inCode").onclick = () => { $("#codeBox").hidden = false; $("#codeTx").value = ""; $("#codeTx").focus(); };
+  $("#codeGo").onclick = () => { try { importCode($("#codeTx").value); toast("Progress imported"); go("home"); } catch (e) { toast(e.message); } };
+}
+
+// ---------------- Offline + auto-update (web version only) ----------------
+if (!IN_CLAUDE && "serviceWorker" in navigator && location.protocol === "https:") {
+  let hadSW = !!navigator.serviceWorker.controller, waiting = false;
+  navigator.serviceWorker.register("sw.js").then(reg => {
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadSW) { hadSW = true; return; } // first install, nothing to refresh
+    if (route === "home" || document.hidden) location.reload(); else waiting = true; // don't interrupt a puzzle or game
+  });
+  document.addEventListener("visibilitychange", () => { if (document.hidden && waiting) location.reload(); });
 }
 
 render();

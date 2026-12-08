@@ -7,6 +7,12 @@
 <meta name="claude:search" content="A mobile chess training app with a coached game against bots, an opening repertoire trainer with spaced repetition, interactive strategy and tactics lessons, and rated tactics puzzles. Dark interface with a green board, move grades like Best, Mistake and Blunder, and plain-language explanations of why moves work. Similar to a chess learning app or opening trainer.">
 <meta name="theme-color" content="#262421">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chess Coach">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&display=swap">
 <style>
@@ -163,6 +169,12 @@ body.noask .ask,body.noask .askout{display:none!important}
 .loading{padding:40px 16px;text-align:center;color:var(--mute)}
 .themeTip{border-left:3px solid var(--go);padding-left:10px;margin:8px 0}
 .foot{font-size:13px;color:var(--dim);margin-top:18px}
+.me{flex:none;width:34px;height:34px;border-radius:50%;border:0;background:var(--card2);color:var(--mute);display:grid;place-items:center;font-weight:800;font-size:16px;padding:0}.me svg{width:20px;height:20px}.me.in{background:var(--go);color:#fff}
+.avatar{width:46px;height:46px;border-radius:50%;background:var(--go);color:#fff;display:grid;place-items:center;font-weight:800;font-size:20px;flex:none}
+.lbl{display:block;font-weight:700;font-size:14px;margin-bottom:10px}
+.inp{display:block;width:100%;margin-top:5px;font:inherit;font-size:16px;color:var(--ink);background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:11px 12px;resize:vertical}
+.inp:focus{outline:2px solid var(--go);outline-offset:1px}
+.linkbtn{background:none;border:0;color:var(--mute);text-decoration:underline;padding:8px 0;font-size:14px}
 .foot a{color:var(--mute)}
 @media(min-width:900px){
   .play{grid-template-columns:minmax(0,1fr) 380px;gap:20px;padding:12px 20px;align-items:start}
@@ -174,7 +186,7 @@ body.noask .ask,body.noask .askout{display:none!important}
 </head>
 <body>
 <div id="app">
-  <header class="top"><button class="back" id="backBtn" hidden aria-label="Back">&#8249;</button><h1 id="title">Pocket Chess Coach</h1><span class="pill" id="engPill">Engine loading</span></header>
+  <header class="top"><button class="back" id="backBtn" hidden aria-label="Back">&#8249;</button><h1 id="title">Pocket Chess Coach</h1><span class="pill" id="engPill">Engine loading</span><button class="me" id="meBtn" hidden aria-label="Profile"></button></header>
   <main id="main"><div class="loading">Loading your coach…</div></main>
   <nav class="tabs" id="tabs">
     <a href="#home" data-t="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
@@ -184,7 +196,9 @@ body.noask .ask,body.noask .askout{display:none!important}
     <a href="#openings" data-t="openings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><circle cx="18" cy="12" r="2.4"/><path d="M6 8.4v7.2M8.2 7.2C12 8 14 9.5 15.7 11M8.2 16.8c3.8-.8 5.8-2.3 7.5-3.8"/></svg>Openings</a>
   </nav>
 </div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script src="vendor/chess.js"></script>
+<script src="js/config.js"></script>
+<script src="vendor/supabase.js"></script>
 <script src="js/pieces.js"></script>
 <script src="data/openings.js"></script>
 <script src="data/lessons.js"></script>
