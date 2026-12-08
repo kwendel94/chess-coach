@@ -28,10 +28,12 @@ const GR = { best: "★", excellent: "!", good: "✓", book: "B", inaccuracy: "?
 
 // ---------------- State & sync ----------------
 const KEY = "pcc.v1";
-const fresh = () => ({ v: 1, at: 0, srs: {}, lessons: {}, puz: { rating: 800, n: 0, ok: 0, streak: 0, best: 0, seen: [], fails: [] }, settings: { bot: 1, color: "w", coach: true, threats: false, evalbar: true, repBook: true }, days: {}, games: [] });
+const fresh = () => ({ v: 1, at: 0, srs: {}, lessons: {}, puz: { rating: 800, n: 0, ok: 0, streak: 0, best: 0, seen: [], fails: [] }, settings: { bot: 1, color: "w", coach: true, threats: false, evalbar: true, repBook: true, askCoach: true }, days: {}, games: [] });
 let S = fresh();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(fresh(), JSON.parse(raw)); } catch (e) {}
 S.settings = Object.assign(fresh().settings, S.settings); S.puz = Object.assign(fresh().puz, S.puz);
+const applyAsk = () => document.body.classList.toggle("noask", !S.settings.askCoach);
+applyAsk();
 let remote = null, pushT = null, syncNote = "Saved on this device";
 const save = () => {
   S.at = Date.now(); S.days[today()] = (S.days[today()] || 0) + 0;
@@ -65,7 +67,7 @@ function merge(a, b) { // a = local, b = remote
     const snap = await Promise.race([ref.get(), sleep(10000).then(() => null)]);
     if (!snap) { syncNote = "Sync timed out (saved on this device)"; return; }
     if (snap.exists && snap.data().state) { try { S = merge(S, JSON.parse(snap.data().state)); } catch (e) {} }
-    remote = ref; syncNote = "Synced to your account"; save(); push();
+    remote = ref; syncNote = "Synced to your account"; applyAsk(); save(); push();
     if (route === "home") render();
   } catch (e) { syncNote = "Saved on this device"; }
 })();
@@ -150,7 +152,7 @@ async function ask(outEl, prompt) {
   try { sample = window.claude && window.claude.use ? await window.claude.use("sample") : null; } catch (e) {}
   if (!sample) { tx.textContent = "Ask coach isn't available in this view. Open the app from your Claude account to use it."; return; }
   try {
-    const r = await sample(COACH_SYS + prompt, { onText: ({ text }) => { tx.textContent = text; }, modelTier: "default" });
+    const r = await sample(COACH_SYS + prompt, { onText: ({ text }) => { tx.textContent = text; }, modelTier: "quick" });
     tx.textContent = r.text;
   } catch (e) {
     tx.textContent = e && e.code === "rate_limited" ? "The coach needs a short break. Try again in a minute." : e && e.code === "not_granted" ? "Ask coach needs permission. Tap the button again to allow it." : "The coach couldn't answer right now.";
@@ -215,7 +217,7 @@ function playSetup() {
     <select id="startSel"><option value="std">Standard position</option><optgroup label="After an opening line">${opts}</optgroup><optgroup label="Endgame practice (you play White)">${DRILLS.map(d => `<option value="drill:${d.id}">${esc(d.name)}</option>`).join("")}</optgroup></select>
     <h3>Coaching</h3>
     <div class="card" style="padding:4px 16px">
-      ${[["coach", "Move feedback", "Grade every move and explain mistakes"], ["threats", "Show threats", "Point out what the bot is threatening"], ["evalbar", "Evaluation bar", "Who is better, at a glance"], ["repBook", "Bot plays my repertoire", "The bot follows lines from your opening courses"]].map(([k, t, s]) => `<div class="toggle"><div><div style="font-weight:700">${t}</div><div class="small mute">${s}</div></div><button class="sw ${st[k] ? "on" : ""}" data-k="${k}" role="switch" aria-checked="${!!st[k]}" aria-label="${t}"></button></div>`).join("")}
+      ${[["coach", "Move feedback", "Grade every move and explain mistakes"], ["threats", "Show threats", "Point out what the bot is threatening"], ["evalbar", "Evaluation bar", "Who is better, at a glance"], ["repBook", "Bot plays my repertoire", "The bot follows lines from your opening courses"], ["askCoach", "Ask coach buttons", "Claude explains positions on request. Each question uses a little of your Claude usage"]].map(([k, t, s]) => `<div class="toggle"><div><div style="font-weight:700">${t}</div><div class="small mute">${s}</div></div><button class="sw ${st[k] ? "on" : ""}" data-k="${k}" role="switch" aria-checked="${!!st[k]}" aria-label="${t}"></button></div>`).join("")}
     </div>
     <button class="btn go wide" id="startBtn" style="margin-top:14px">Play</button>
     ${S.games.length ? `<h3>Recent games</h3>${S.games.slice(-5).reverse().map(g => `<div class="card small"><b>${esc(g.res)}</b> vs ${esc(g.bot)} · ${g.moves} moves${g.acc != null ? " · accuracy " + g.acc + "%" : ""}<div class="mute">${esc(g.date)}</div></div>`).join("")}` : ""}
@@ -224,7 +226,7 @@ function playSetup() {
   segSet();
   $("#colSeg").onclick = e => { const c = e.target.dataset.c; if (c) { st.color = c; segSet(); save(); } };
   main.querySelectorAll(".bot").forEach(b => b.onclick = () => { st.bot = +b.dataset.b; main.querySelectorAll(".bot").forEach(x => x.classList.toggle("on", x === b)); $("#botDesc").textContent = BOTS[st.bot].desc; save(); });
-  main.querySelectorAll(".sw").forEach(b => b.onclick = () => { st[b.dataset.k] = !st[b.dataset.k]; b.classList.toggle("on"); b.setAttribute("aria-checked", st[b.dataset.k]); save(); });
+  main.querySelectorAll(".sw").forEach(b => b.onclick = () => { st[b.dataset.k] = !st[b.dataset.k]; b.classList.toggle("on"); b.setAttribute("aria-checked", st[b.dataset.k]); applyAsk(); save(); });
   $("#startSel").onchange = e => { const v = e.target.value; if (v.startsWith("line:")) { st.color = lineById(v.slice(5)).side; segSet(); } if (v.startsWith("drill:")) { st.color = "w"; segSet(); } };
   $("#startBtn").onclick = () => {
     const v = $("#startSel").value; let fen0 = new Chess().fen(), sans = [], name = "Standard";
