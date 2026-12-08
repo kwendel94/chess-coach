@@ -28,7 +28,7 @@ const GR = { best: "★", excellent: "!", good: "✓", book: "B", inaccuracy: "?
 
 // ---------------- State & sync ----------------
 const KEY = "pcc.v1";
-const fresh = () => ({ v: 1, at: 0, srs: {}, lessons: {}, puz: { rating: 800, n: 0, ok: 0, streak: 0, best: 0, seen: [], fails: [] }, settings: { bot: 1, color: "w", coach: true, threats: false, evalbar: true, repBook: true, askCoach: true }, days: {}, games: [] });
+const fresh = () => ({ v: 1, at: 0, srs: {}, lessons: {}, puz: { rating: 800, n: 0, ok: 0, streak: 0, best: 0, seen: [], fails: [] }, settings: { bot: 1, color: "w", coach: true, threats: false, evalbar: true, repBook: true, askCoach: true, sound: true }, days: {}, games: [] });
 let S = fresh();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(fresh(), JSON.parse(raw)); } catch (e) {}
 S.settings = Object.assign(fresh().settings, S.settings); S.puz = Object.assign(fresh().puz, S.puz);
@@ -71,6 +71,23 @@ function merge(a, b) { // a = local, b = remote
     if (route === "home") render();
   } catch (e) { syncNote = "Saved on this device"; }
 })();
+
+// ---------------- Feedback sounds (Web Audio, no files) ----------------
+let actx = null;
+function beep(kind) {
+  if (!S.settings.sound) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+    const notes = kind === "ok" ? [[660, 0, .09], [880, .09, .14]] : kind === "win" ? [[660, 0, .09], [880, .09, .09], [1175, .18, .22]] : [[200, 0, .22], [150, .12, .2]];
+    for (const [f, t, d] of notes) {
+      const o = actx.createOscillator(), g = actx.createGain(), at = actx.currentTime + t;
+      o.type = kind === "no" ? "square" : "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(kind === "no" ? 0.06 : 0.18, at + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, at + d);
+      o.connect(g).connect(actx.destination); o.start(at); o.stop(at + d + 0.02);
+    }
+  } catch (e) {}
+}
 
 // ---------------- Openings index ----------------
 const LINES = [];
@@ -444,6 +461,7 @@ function puzzleHome() {
   main.innerHTML = `<div class="wrap">
     <div class="hero card"><div><div class="small mute">Your rating</div><div class="stat">${S.puz.rating}</div></div><div class="small mute">${S.puz.ok} solved of ${S.puz.n} tried · best streak ${S.puz.best}<br>Puzzles start with your opponent's move. Find the best reply.</div></div>
     <button class="btn go wide" id="pzRated">Rated puzzles</button>
+    <div class="toggle" style="border:0"><div><div style="font-weight:700">Sound effects</div><div class="small mute">A chime for right moves, a buzz for wrong ones</div></div><button class="sw ${S.settings.sound ? "on" : ""}" id="pzSnd" role="switch" aria-checked="${!!S.settings.sound}" aria-label="Sound effects"></button></div>
     <h3>Practise a tactic</h3>
     <div class="grid2">${THEME_MENU.map(t => `<button class="list-item" data-t="${t}" style="margin:0"><span class="grow"><div class="t">${esc(THEMES[t][0])}</div><div class="s">${esc(THEMES[t][1].split(".")[0])}</div></span></button>`).join("")}</div>
     <h3>From your openings</h3>
@@ -452,6 +470,7 @@ function puzzleHome() {
     <div class="foot">Puzzles from the Lichess open database (CC0), chosen from the most popular, well-tested puzzles between about 500 and 2300.</div>
   </div>`;
   $("#pzRated").onclick = () => { pzMode = { k: "rated" }; puzzlePlayer(); };
+  $("#pzSnd").onclick = e => { S.settings.sound = !S.settings.sound; e.currentTarget.classList.toggle("on", S.settings.sound); e.currentTarget.setAttribute("aria-checked", S.settings.sound); save(); if (S.settings.sound) beep("ok"); };
   main.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { pzMode = { k: "theme", themes: [b.dataset.t], label: THEMES[b.dataset.t][0] }; puzzlePlayer(); });
   main.querySelectorAll("[data-o]").forEach(b => b.onclick = () => { pzMode = { k: "open", open: b.dataset.o, label: b.textContent }; puzzlePlayer(); });
   const f = $("#pzFails"); if (f) f.onclick = () => { pzMode = { k: "fails", label: "Retry misses" }; puzzlePlayer(); };
@@ -486,7 +505,7 @@ async function puzzlePlayer(fixed) {
     <div class="ctrls"><button class="btn" id="bHint">${ICON.hint}Hint</button><button class="btn" id="bSol">${ICON.eye}Solution</button><button class="btn" id="bRetry">${ICON.redo}Retry</button><button class="btn" id="bFlip">${ICON.flip}Flip</button></div>
     <button class="btn go wide" id="bNextP">Next puzzle</button>`;
   const card = $("#card");
-  const setCard = (cls, t, x) => { card.innerHTML = `<div class="hd">${cls ? `<span class="gr g-${cls}">${cls === "ok" ? "✓" : cls === "no" ? "✕" : "i"}</span>` : `<img src="${PIECES[solver + "k"]}" width="22" height="22" alt="">`}<span>${esc(t)}</span></div><div class="tx">${esc(x)}</div>`; };
+  const setCard = (cls, t, x) => { card.className = "coachcard" + (cls === "ok" || cls === "no" ? " " + cls : ""); card.innerHTML = `<div class="hd">${cls ? `<span class="gr g-${cls}">${cls === "ok" ? "✓" : cls === "no" ? "✕" : "i"}</span>` : `<img src="${PIECES[solver + "k"]}" width="22" height="22" alt="">`}<span>${esc(t)}</span></div><div class="tx">${esc(x)}</div>`; };
   const u = s => ({ from: s.slice(0, 2), to: s.slice(2, 4), promotion: s[4] });
   board.render(g, null, true);
   setCard("", (solver === "w" ? "White" : "Black") + " to move", "Watch your opponent's move, then find the best reply.");
@@ -524,23 +543,23 @@ async function puzzlePlayer(fixed) {
     const uci = mv.from + mv.to + (mv.promotion || "");
     const isMate = t.in_checkmate();
     if (uci === exp || (isMate && idx === p.moves.length - 1)) {
-      g.move(m); board.render(g, mv); board.setHL({ [mv.to]: "ok" }); idx++;
-      if (idx >= p.moves.length) { if (!failed) record(true); finish(true); return; }
-      setCard("ok", "Best move!", "Keep going.");
-      await sleep(450); if (!alive) return;
-      const r = g.move(u(p.moves[idx])); board.render(g, r); board.setHL({}); idx++;
+      g.move(m); board.render(g, mv); board.setHL({ [mv.to]: "ok" }); board.badge(mv.to, "ok"); board.flash("ok"); idx++;
+      if (idx >= p.moves.length) { beep(failed ? "ok" : "win"); if (!failed) record(true); finish(true); return; }
+      beep("ok"); setCard("ok", "Correct!", "Good move. Watch the reply, then find the next one.");
+      await sleep(850); if (!alive) return;
+      const r = g.move(u(p.moves[idx])); board.render(g, r); board.setHL({}); board.badge(null); idx++;
       setCard("", "Your turn", "Keep going. What's the follow-up?");
     } else {
-      g.move(m); board.render(g, mv); board.setHL({ [mv.to]: "bad" }); board.shake();
-      if (!failed) { failed = true; const d = rate(false); record(false); save(); setCard("no", "Not the move" + (d ? ` (${d})` : ""), "That's not it. Try again, or look at the solution."); }
-      else setCard("no", "Not the move", "Try again.");
-      await sleep(600); if (!alive) return; g.undo(); board.render(g, null, true); board.setHL({});
+      g.move(m); board.render(g, mv); board.setHL({ [mv.to]: "bad" }); board.badge(mv.to, "no"); board.flash("no"); board.shake(); beep("no");
+      if (!failed) { failed = true; const d = rate(false); record(false); save(); setCard("no", "Incorrect" + (d ? ` (rating ${d})` : ""), "That's not it. Try again, or tap Solution to see the answer."); }
+      else setCard("no", "Incorrect", "Still not it. Try again, or tap Solution.");
+      await sleep(1000); if (!alive) return; g.undo(); board.render(g, null, true); board.setHL({}); board.badge(null);
       const lm = g.history({ verbose: true }).slice(-1)[0]; board.setLast(lm ? [lm.from, lm.to] : [p.moves[idx - 1].slice(0, 2), p.moves[idx - 1].slice(2, 4)]);
     }
   }
   $("#bHint").onclick = () => { if (done || idx % 2 === 0) return; if (!hinted) { hinted = true; } board.setHL({ [p.moves[idx].slice(0, 2)]: "hint" }); setCard("info", "Hint", "This piece is the key. What can it attack?"); };
   $("#bSol").onclick = async () => {
-    if (done) return; if (!failed) { failed = true; rate(false); record(false); save(); }
+    if (done) return; board.badge(null); if (!failed) { failed = true; rate(false); record(false); save(); }
     done = true;
     while (idx < p.moves.length && alive) { const r = g.move(u(p.moves[idx])); board.render(g, r); board.setArrows([[r.from, r.to, "g"]]); idx++; await sleep(700); }
     board.setArrows([]); finish(false);
@@ -575,7 +594,7 @@ function lessonPlayer(L, si = 0) {
     <div class="row" style="margin-bottom:10px"><button class="btn" id="lPrev" ${si === 0 ? "disabled" : ""}>${ICON.prev}</button>${task ? `<button class="btn" id="lHint">${ICON.hint}Hint</button><button class="btn" id="lShow">${ICON.eye}Show</button>` : ""}<button class="btn go grow" id="lNext" ${solved ? "" : "disabled"}>${si === L.steps.length - 1 ? "Finish" : "Next"}</button></div>`;
   $("#lt").textContent = st.text;
   const fb = $("#fb");
-  const say = (cls, t, x) => { fb.hidden = false; fb.innerHTML = `<div class="hd"><span class="gr g-${cls}">${cls === "ok" ? "✓" : cls === "no" ? "✕" : "i"}</span><span>${esc(t)}</span></div><div class="tx">${esc(x || "")}</div>`; };
+  const say = (cls, t, x) => { fb.hidden = false; fb.className = "coachcard" + (cls === "ok" || cls === "no" ? " " + cls : ""); fb.innerHTML = `<div class="hd"><span class="gr g-${cls}">${cls === "ok" ? "✓" : cls === "no" ? "✕" : "i"}</span><span>${esc(t)}</span></div><div class="tx">${esc(x || "")}</div>`; };
   board.render(g, null, true); board.setLast(null); board.setArrows(st.arrows || []); board.setMarks(st.marks || []);
   const lm = g.history({ verbose: true }); // empty (fen-based)
   function complete() { solved = true; $("#lNext").disabled = false; say("ok", "Correct!", task.ok); board.setArrows([]); }
@@ -584,17 +603,17 @@ function lessonPlayer(L, si = 0) {
     const k = ply / 2; const acc = task.accept[k] || [task.sol[ply]];
     const okk = acc.map(strip).includes(strip(mv.san)) || (t.in_checkmate() && strip(task.sol[ply]).length && task.sol[ply].includes("#"));
     if (okk) {
-      g.move(m); board.render(g, mv); board.setArrows([]); board.setMarks([]); ply++;
-      if (ply >= task.sol.length) { complete(); return; }
-      say("ok", "Good", "Now the reply…"); await sleep(500); if (!alive) return;
-      const r = g.move(task.sol[ply]); board.render(g, r); ply++;
+      g.move(m); board.render(g, mv); board.setArrows([]); board.setMarks([]); board.setHL({ [mv.to]: "ok" }); board.badge(mv.to, "ok"); board.flash("ok"); ply++;
+      if (ply >= task.sol.length) { beep("win"); complete(); return; }
+      beep("ok"); say("ok", "Correct!", "Now watch the reply…"); await sleep(850); if (!alive) return;
+      const r = g.move(task.sol[ply]); board.render(g, r); board.setHL({}); board.badge(null); ply++;
       if (ply >= task.sol.length) { complete(); return; }
       say("info", (me === "w" ? "Black" : "White") + " played " + r.san, "Your move. Keep going.");
     } else {
-      g.move(m); board.render(g, mv); board.shake();
+      g.move(m); board.render(g, mv); board.setHL({ [mv.to]: "bad" }); board.badge(mv.to, "no"); board.flash("no"); board.shake(); beep("no");
       const w = task.wrong && Object.keys(task.wrong).find(x => strip(x) === strip(mv.san));
-      say("no", "Not quite", w ? task.wrong[w] : "That's not the idea here. Try again, or tap Hint.");
-      await sleep(650); if (!alive) return; g.undo(); board.render(g, null, true);
+      say("no", "Incorrect", w ? task.wrong[w] : "That's not the idea here. Try again, or tap Hint.");
+      await sleep(1000); if (!alive) return; g.undo(); board.render(g, null, true); board.setHL({}); board.badge(null);
     }
   }
   $("#lNext").onclick = () => { if (si < L.steps.length - 1) lessonPlayer(L, si + 1); else lessonDone(L); };

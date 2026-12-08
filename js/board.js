@@ -13,9 +13,9 @@
       this.pieces = new Map(); // square -> element
       this.arrows = []; this.marks = []; this.hl = {}; this.sel = null; this.dests = [];
       el.classList.add("board");
-      el.innerHTML = '<div class="sqs"></div><div class="hls"></div><div class="pcs"></div><svg class="arw" viewBox="0 0 800 800"></svg><div class="promo" hidden></div>';
+      el.innerHTML = '<div class="sqs"></div><div class="hls"></div><div class="pcs"></div><svg class="arw" viewBox="0 0 800 800"></svg><div class="bdgs"></div><div class="promo" hidden></div>';
       this.sqs = el.querySelector(".sqs"); this.hls = el.querySelector(".hls");
-      this.pcs = el.querySelector(".pcs"); this.svg = el.querySelector(".arw"); this.promo = el.querySelector(".promo");
+      this.pcs = el.querySelector(".pcs"); this.bdgs = el.querySelector(".bdgs"); this.svg = el.querySelector(".arw"); this.promo = el.querySelector(".promo");
       this.drawSquares();
       el.addEventListener("pointerdown", e => this.down(e));
       window.addEventListener("pointermove", e => this.moveDrag(e), { passive: false });
@@ -152,6 +152,22 @@
       this.promo.onclick = ev => { const p = ev.target.dataset.p; if (!p) return; this.promo.hidden = true; cb(p); };
     }
     commit(m) { this.sel = null; this.dests = []; if (this.opts.onMove) this.opts.onMove(m); else this.paint(); }
+    // Corner badge on a square: kind "ok" (check) or "no" (cross); null clears.
+    badge(sq, kind) {
+      this.bdgs.innerHTML = "";
+      if (!sq) return;
+      const [x, y] = sqXY(sq, this.flip);
+      const d = document.createElement("div");
+      d.className = "bdg " + kind + (x === 7 ? " edgeR" : "") + (y === 0 ? " edgeT" : "");
+      d.style.transform = `translate(${x * 100}%,${y * 100}%)`;
+      d.innerHTML = `<i>${kind === "ok" ? "✓" : "✕"}</i>`;
+      this.bdgs.appendChild(d);
+    }
+    flash(kind) {
+      this.el.classList.remove("flash-ok", "flash-no"); void this.el.offsetWidth;
+      this.el.classList.add("flash-" + kind);
+      clearTimeout(this._fl); this._fl = setTimeout(() => this.el.classList.remove("flash-ok", "flash-no"), 900);
+    }
     shake() { this.el.classList.remove("shake"); void this.el.offsetWidth; this.el.classList.add("shake"); }
   }
   window.Board = Board;
